@@ -9,6 +9,7 @@ use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Routing\Router;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use ReflectionProperty;
@@ -17,6 +18,7 @@ use function Filament\Support\apply_search_constraint;
 use function Filament\Support\generate_search_column_expression;
 use function Filament\Support\generate_search_pattern;
 use function Filament\Support\generate_search_term_expression;
+use function Filament\Support\original_request;
 
 /**
  * @template TModel of Model = Model
@@ -36,17 +38,51 @@ trait HasGlobalSearch
     public static function canGloballySearch(): bool
     {
         $isGloballySearchable = static::$isGloballySearchable;
+        $panel = Filament::getCurrentOrDefaultPanel();
 
         if (
             $isGloballySearchable &&
-            Filament::getCurrentOrDefaultPanel()?->isGlobalSearchResourceOptIn()
+            $panel?->isGlobalSearchResourceOptIn()
         ) {
             $isGloballySearchable = (new ReflectionProperty(static::class, 'isGloballySearchable'))
                 ->getDeclaringClass()
                 ->getName() === static::class;
         }
 
-        return $isGloballySearchable && count(static::getGloballySearchableAttributes()) && static::canAccess();
+        if (! ($isGloballySearchable && count(static::getGloballySearchableAttributes()) && static::canAccess())) {
+            return false;
+        }
+
+        // Nested resource pages require access to every ancestor resource, so their records should only be searched under the same condition.
+        $parentResourceRegistration = static::getParentResourceRegistration();
+
+        while ($parentResourceRegistration) {
+            $parentResource = $parentResourceRegistration->getParentResource();
+
+            if (! $parentResource::canAccess()) {
+                return false;
+            }
+
+            $parentResourceRegistration = $parentResource::getParentResourceRegistration();
+        }
+
+        if ($panel?->hasTenantBilling() && static::isTenantSubscriptionRequired($panel)) {
+            // Global search also runs on pages that do not require a subscription, such as the tenant profile. A resource that requires one is only searched from pages whose route checks the subscription, which Livewire repeats on later requests from that page.
+            $route = original_request()->route();
+
+            if (! $route) {
+                return false;
+            }
+
+            $router = app(Router::class);
+
+            return filled(array_intersect(
+                $router->resolveMiddleware([static::getTenantSubscribedMiddleware($panel)]),
+                $router->gatherRouteMiddleware($route),
+            ));
+        }
+
+        return true;
     }
 
     /**
@@ -172,17 +208,12 @@ trait HasGlobalSearch
 
     protected static function applyGlobalSearchAttributeConstraints(Builder $query, string $search): void
     {
-        /** @var Connection $databaseConnection */
-        $databaseConnection = $query->getConnection();
-
         $shouldSplitSearchTerms = static::shouldSplitGlobalSearchTerms();
 
         if ($shouldSplitSearchTerms) {
             // Match the search input's `maxlength` before case folding and expanding words into query constraints.
             $search = mb_substr($search, 0, 1000, 'UTF-8');
         }
-
-        $search = generate_search_term_expression($search, static::isGlobalSearchForcedCaseInsensitive(), $databaseConnection);
 
         if (! $shouldSplitSearchTerms) {
             $query->where(function (Builder $query) use ($search): void {
@@ -232,24 +263,37 @@ trait HasGlobalSearch
     protected static function applyGlobalSearchAttributeConstraint(Builder $query, string $search, array $searchAttributes, bool &$isFirst): Builder
     {
         $isForcedCaseInsensitive = static::isGlobalSearchForcedCaseInsensitive();
-        $searchPattern = generate_search_pattern($search, hasLeadingWildcard: true, hasTrailingWildcard: true);
 
         /** @var Connection $databaseConnection */
         $databaseConnection = $query->getConnection();
+
+        $searchPattern = generate_search_pattern(
+            generate_search_term_expression($search, $isForcedCaseInsensitive, $databaseConnection),
+            hasLeadingWildcard: true,
+            hasTrailingWildcard: true,
+            databaseConnection: $databaseConnection,
+        );
 
         foreach ($searchAttributes as $searchAttribute) {
             $whereClause = $isFirst ? 'where' : 'orWhere';
 
             $query->when(
                 str($searchAttribute)->contains('.'),
-                function (Builder $query) use ($databaseConnection, $isForcedCaseInsensitive, $searchAttribute, $searchPattern, $whereClause): Builder {
+                function (Builder $query) use ($isForcedCaseInsensitive, $search, $searchAttribute, $whereClause): Builder {
                     return $query->{"{$whereClause}Has"}(
                         (string) str($searchAttribute)->beforeLast('.'),
-                        fn (Builder $query): Builder => apply_search_constraint(
-                            $query,
-                            generate_search_column_expression($query->qualifyColumn((string) str($searchAttribute)->afterLast('.')), $isForcedCaseInsensitive, $databaseConnection),
-                            $searchPattern,
-                        ),
+                        function (Builder $query) use ($isForcedCaseInsensitive, $search, $searchAttribute): Builder {
+                            /** @var Connection $databaseConnection */
+                            $databaseConnection = $query->getConnection();
+
+                            $search = generate_search_term_expression($search, $isForcedCaseInsensitive, $databaseConnection);
+
+                            return apply_search_constraint(
+                                $query,
+                                generate_search_column_expression($query->qualifyColumn((string) str($searchAttribute)->afterLast('.')), $isForcedCaseInsensitive, $databaseConnection),
+                                generate_search_pattern($search, hasLeadingWildcard: true, hasTrailingWildcard: true, databaseConnection: $databaseConnection),
+                            );
+                        },
                     );
                 },
                 fn (Builder $query): Builder => apply_search_constraint(
