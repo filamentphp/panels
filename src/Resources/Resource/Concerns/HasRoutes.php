@@ -50,7 +50,7 @@ trait HasRoutes
     {
         $query = static::getRecordRouteBindingEloquentQuery();
 
-        if ($modifyQuery) {
+        if ($modifyQuery instanceof Closure) {
             $query = $modifyQuery($query) ?? $query;
         }
 
@@ -98,7 +98,7 @@ trait HasRoutes
             foreach (static::getPages() as $name => $page) {
                 $route = $page->registerRoute($panel);
 
-                if ($configuration) {
+                if ($configuration instanceof ResourceConfiguration) {
                     $route?->middleware("resource-configuration:{$configuration->getKey()}");
                 }
 

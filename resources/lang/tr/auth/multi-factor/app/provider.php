@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 return [
 
     'management_schema' => [
@@ -12,7 +14,7 @@ return [
 
             'messages' => [
                 'enabled' => 'Etkin',
-                'disabled' => 'Devre Dışı',
+                'disabled' => 'Devre dışı',
             ],
 
         ],
