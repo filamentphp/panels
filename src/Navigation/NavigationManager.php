@@ -73,7 +73,7 @@ class NavigationManager
 
                 $parentItems->except([''])->each(function (Collection $parentItemItems, string $parentItemKey) use ($items): void {
                     $parent = $items->first(
-                        fn (NavigationItem $item): bool => $item->getKey() === $parentItemKey || (($label = $item->getLabel()) instanceof Htmlable ? $label->toHtml() : $label) === $parentItemKey
+                        fn (NavigationItem $item): bool => $item->getKey() === $parentItemKey || (($label = $item->getLabel()) instanceof Htmlable ? $label->toHtml() : $label) === $parentItemKey,
                     );
 
                     if (! $parent) {
@@ -104,7 +104,7 @@ class NavigationManager
                 }
 
                 $registeredGroup = $groups
-                    ->first(function (NavigationGroup | string $registeredGroup, string | int $registeredGroupIndex) use ($groupName) {
+                    ->first(function (NavigationGroup | string $registeredGroup, string | int $registeredGroupIndex) use ($groupName): bool {
                         if ($registeredGroupIndex === $groupName) {
                             return true;
                         }
@@ -169,7 +169,7 @@ class NavigationManager
                         $groupsToSearch,
                     );
 
-                    if ($groupEnum) {
+                    if ($groupEnum instanceof UnitEnum) {
                         $enumCaseSort = array_search($groupEnum, $groupEnum::cases());
                         $sort = ($enumCaseSort !== false) ? $enumCaseSort : $sort;
                     }

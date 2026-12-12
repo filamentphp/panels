@@ -1,10 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 return [
 
-    'title' => 'Kayıt Ol',
+    'title' => 'Kayıt ol',
 
-    'heading' => 'Üye Ol',
+    'heading' => 'Üye ol',
 
     'actions' => [
 
